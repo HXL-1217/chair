@@ -44,7 +44,7 @@
 | 定位 | slam_toolbox (localization 模式) | 基于预建位姿图地图的扫描匹配定位，利用回环检测实现全局重定位 |
 | 融合 | robot_localization (EKF) | 融合轮式里程计线速度 + IMU 航向角/角速度，输出平滑 odom→base_link 变换 |
 | 建图 | slam_toolbox (mapping 模式) | 同步建图，支持交互式标记与回环检测 |
-| 导航 | Nav2 (MPPI + SmacPlanner2D) | 模型预测路径积分控制器 + 混合 A* 全局规划器 |
+| 导航 | Nav2 (MPPI + SmacPlannerLattice) | 模型预测路径积分控制器 + State Lattice 全局规划器 |
 | 语音 | voice_nav_bridge (自研) | 串口接收语音模块指令，驱动 Nav2 导航与自定义过门/泊车逻辑 |
 | 感知 | dual_laser_merger | 双雷达点云实时融合 |
 
@@ -194,7 +194,7 @@ src/jt_chair/
 - **Python：** 3.10+
 - **必备系统包：**
   ```bash
-  sudo apt install python3-pip python3-serial python3-pygame
+  sudo apt install python3-pip python3-serial python3-pygame ros-humble-nav2-smac-planner
   pip3 install pyserial pyzbar opencv-python  # 语音桥接依赖
   ```
 
@@ -409,7 +409,7 @@ rviz2
 运动模型:   DiffDrive (差速模型)
 轨迹优化:   batch_size=1000, time_steps=40, model_dt=0.1s
 温度参数:   0.6（轨迹平滑度）
-速度限制:   vx_max=0.5 m/s, vx_min=-0.1 m/s, wz_max=1.2 rad/s
+速度限制:   vx_max=0.5 m/s, vx_min=0.0 m/s, wz_max=1.2 rad/s
 目标精度:   xy=0.1 m, yaw=0.1 rad
 ```
 
@@ -426,15 +426,20 @@ rviz2
 | GoalAngleCritic | 3.0 | 目标朝向 |
 | PathAngleCritic | 2.0 | 路径朝向跟踪 |
 
-#### SmacPlanner2D 全局规划器
+#### State Lattice 全局规划器
 
-```
-类型:       Hybrid-A* (nav2_smac_planner/SmacPlanner2D)
-最大迭代:   100,000
-最大规划时间: 2.0 秒
-容许误差:   0.5 m
-平滑器:     启用 (SimpleSmoother, 1000 次迭代)
-```
+`double_nav2.launch.py` 和 `localization_nav2.launch.py` 都使用 `GridBased` ID 加载 `nav2_smac_planner/SmacPlannerLattice`。Nav2 启动时从 `nav2_smac_planner` 安装目录解析运动基元路径。
+
+| 参数 | 配置 |
+|------|------|
+| 运动基元 | 差速（可原地旋转），网格分辨率 0.05 m，前进弧线最小转弯半径 0.5 m |
+| 倒车扩展、未知区域通行 | 关闭 |
+| 最大迭代次数 | 100,000 |
+| 最大规划时间 | 2.0 秒 |
+| 目标位置容差 | 0.5 m |
+| 路径平滑 | 启用 Smac 内置平滑 |
+
+目标朝向会离散到基元支持的 16 个航向。更换地图时，地图分辨率须与运动基元一致。
 
 #### 代价地图
 
@@ -446,7 +451,7 @@ rviz2
 | 分辨率 | 0.05 m | 0.05 m |
 | 更新频率 | 10 Hz | — |
 | 发布频率 | 5 Hz | — |
-| 膨胀半径 | 0.5 m | 0.5 m |
+| 膨胀半径 | 0.5 m | 0.60 m，覆盖两套轮廓加 padding 后的外接半径 |
 | 膨胀衰减 | 4.0 | 4.0 |
 | 占用层来源 | `/scan_merged` | `/scan_merged` |
 
@@ -903,7 +908,7 @@ python3 ~/slam_ws/handle/cmd_vel_publisher_node.py
 | `iteration_count` | 1 | 优化迭代次数（计算力有限） |
 | `temperature` | 0.6 | 轨迹选择温度（越低越保守） |
 | `vx_max` | 0.5 m/s | |
-| `vx_min` | -0.1 m/s | 基本禁止倒车 |
+| `vx_min` | 0.0 m/s | MPPI 前进与原地旋转 |
 | `wz_max` | 1.2 rad/s | |
 | `lookahead_dist` | 1.5 m | 前瞻距离 |
 | `prune_distance` | 1.5 m | 轨迹剪枝距离 |
@@ -970,7 +975,7 @@ python3 ~/slam_ws/handle/cmd_vel_publisher_node.py
 | `lslidar_driver_node1` | `lslidar_driver_node` | lslidar_driver | 激光雷达 1 驱动 |
 | `lslidar_driver_node2` | `lslidar_driver_node` | lslidar_driver | 激光雷达 2 驱动 |
 | `controller_server` | `controller_server` | nav2_controller | MPPI 控制器 |
-| `planner_server` | `planner_server` | nav2_planner | SmacPlanner2D 规划器 |
+| `planner_server` | `planner_server` | nav2_planner | SmacPlannerLattice 全局规划器 |
 | `bt_navigator` | `bt_navigator` | nav2_bt_navigator | 行为树导航器 |
 
 ### 13.4 TF 帧
