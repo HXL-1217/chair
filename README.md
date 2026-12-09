@@ -44,7 +44,7 @@
 | 定位 | slam_toolbox (localization 模式) | 基于预建位姿图地图的扫描匹配定位，利用回环检测实现全局重定位 |
 | 融合 | robot_localization (EKF) | 融合轮式里程计线速度 + IMU 航向角/角速度，输出平滑 odom→base_link 变换 |
 | 建图 | slam_toolbox (mapping 模式) | 同步建图，支持交互式标记与回环检测 |
-| 导航 | Nav2 (MPPI + SmacPlannerLattice) | 模型预测路径积分控制器 + State Lattice 全局规划器 |
+| 导航 | Nav2 (MPPI + 模式感知拓扑全局规划插件) | 拓扑层选择人工标注路线，State Lattice 为拓扑路线连接起点与终点 |
 | 语音 | voice_nav_bridge (自研) | 串口接收语音模块指令，驱动 Nav2 导航与自定义过门/泊车逻辑 |
 | 感知 | dual_laser_merger | 双雷达点云实时融合 |
 
@@ -136,6 +136,7 @@ map
 │   └── cmd_vel_publisher_node.py  ← 手柄遥控节点
 ├── src/                         ← ROS 2 功能包源代码
 │   ├── jt_chair/                ← 核心功能包 (语音导航/launch/配置/地图)
+│   ├── chair_topological_planner/ ← 模式感知拓扑全局规划插件
 │   ├── Wheelchair/              ← 轮椅底盘驱动 (包名: dsw_chair)
 │   ├── fdilink_ahrs_ROS2/       ← IMU 驱动 (包名: fdilink_ahrs)
 │   ├── LSLIDAR_X_ROS2-20240228/ ← 镭神激光雷达驱动 (包名: lslidar_driver)
@@ -152,6 +153,7 @@ map
 | 包名 | 类型 | 功能 |
 |------|------|------|
 | **jt_chair** | ament_python | 核心编排包，包含所有 launch 文件、YAML 配置、预建地图、语音导航桥接节点 |
+| **chair_topological_planner** | ament_cmake | Nav2 全局规划插件：按驾驶 profile 搜索人工标注的拓扑路线，并由 Smac Lattice 规划首末连接段 |
 | **dsw_chair** | ament_cmake | 轮椅底盘驱动：轮式里程计 (odom_publisher)、DualSteeredWheelchair 运动学、ZLAC8015 Modbus 控制、驾驶模式管理 |
 | **fdilink_ahrs** | ament_cmake | 九轴 IMU 驱动，解析 FDI 协议帧，发布 `/imu`、欧拉角、磁力计、GPS 话题 |
 | **lslidar_driver** | ament_cmake | 镭神 LSN10/LSM10 系列激光雷达驱动 (LifecycleNode)，支持单/双雷达配置 |
@@ -426,9 +428,11 @@ rviz2
 | GoalAngleCritic | 3.0 | 目标朝向 |
 | PathAngleCritic | 2.0 | 路径朝向跟踪 |
 
-#### State Lattice 全局规划器
+#### 拓扑全局规划器与 State Lattice
 
-`double_nav2.launch.py` 和 `localization_nav2.launch.py` 都使用 `GridBased` ID 加载 `nav2_smac_planner/SmacPlannerLattice`。Nav2 启动时从 `nav2_smac_planner` 安装目录解析运动基元路径。
+两套 Nav2 参数文件都通过 `GridBased` 加载 `chair_topological_planner/ModeAwareTopologicalPlanner`。插件读取 `/drive_profile` 的驾驶模式与速度档，按 profile 约束和代价搜索人工标注的区域拓扑图，并用 `SmacPlannerLattice` 规划起点/终点到拓扑路线的连接段。图文件参数 `graph_file` 当前留空，因此默认直接委托给 Smac Lattice，实地图标注完成后再配置拓扑图。
+
+路线图格式、代价模型、相关工作和验证边界见 [模式感知分层全局规划](docs/topological_global_planner.md)。合成路线图只用于算法单元测试，不代表实车测试结果。当前仓库没有正式标注的房间区域和拓扑路线。
 
 | 参数 | 配置 |
 |------|------|

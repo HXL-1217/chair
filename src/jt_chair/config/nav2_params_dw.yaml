@@ -252,15 +252,28 @@ planner_server:
     use_sim_time: false
     planner_plugins: ["GridBased"]
     GridBased:
-      plugin: "nav2_smac_planner/SmacPlannerLattice"
-      lattice_filepath: "$(find-pkg-share nav2_smac_planner)/sample_primitives/5cm_resolution/0.5m_turning_radius/diff/output.json"
-      tolerance: 0.5
-      allow_unknown: false
-      allow_reverse_expansion: false  # 对应 MPPI 的 vx_min: 0.0
-      max_iterations: 100000
-      max_on_approach_iterations: 1000
-      max_planning_time: 2.0
-      smooth_path: true
+      plugin: "chair_topological_planner/ModeAwareTopologicalPlanner"
+      # 留空时委托 Smac Lattice。实际拓扑图和 profile 参数标定完成后再启用。
+      graph_file: ""
+      profile_topic: "/drive_profile"
+      minimum_width: [0.0, 0.0, 0.0]
+      preferred_width: [0.0, 0.0, 0.0]
+      narrow_weight: [0.0, 0.0, 0.0]
+      risk_weight: [0.0, 0.0, 0.0]
+      turn_weight: [0.0, 0.0, 0.0]
+      reverse_penalty: [0.0, 0.0, 0.0]
+      maximum_turn: [6.283185307, 6.283185307, 6.283185307]
+      speed_level_mps: [0.50, 0.50, 0.50]
+      allow_reverse: [0, 0, 0]
+      Smac:
+        lattice_filepath: "$(find-pkg-share nav2_smac_planner)/sample_primitives/5cm_resolution/0.5m_turning_radius/diff/output.json"
+        tolerance: 0.5
+        allow_unknown: false
+        allow_reverse_expansion: false
+        max_iterations: 100000
+        max_on_approach_iterations: 1000
+        max_planning_time: 2.0
+        smooth_path: true
 
 smoother_server:
   ros__parameters:

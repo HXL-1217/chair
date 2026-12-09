@@ -1,0 +1,257 @@
+#include "chair_topological_planner/route_graph.hpp"
+
+#include <yaml-cpp/yaml.h>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <queue>
+#include <stdexcept>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace chair_topological_planner
+{
+namespace
+{
+constexpr double kPi = 3.14159265358979323846;
+
+bool pointInPolygon(double x, double y, const std::vector<Point2D> & polygon)
+{
+  bool inside = false;
+  for (std::size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+    const auto & first = polygon[i];
+    const auto & second = polygon[j];
+    const bool crosses = ((first.y > y) != (second.y > y)) &&
+      (x < (second.x - first.x) * (y - first.y) / (second.y - first.y) + first.x);
+    if (crosses) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+double routeLength(const RouteEdge & edge)
+{
+  double length = 0.0;
+  for (std::size_t i = 3; i < edge.path_xyyaw.size(); i += 3) {
+    length += std::hypot(
+      edge.path_xyyaw[i] - edge.path_xyyaw[i - 3],
+      edge.path_xyyaw[i + 1] - edge.path_xyyaw[i - 2]);
+  }
+  return length;
+}
+
+double routeTurn(const RouteEdge & edge)
+{
+  double turn = 0.0;
+  for (std::size_t i = 5; i < edge.path_xyyaw.size(); i += 3) {
+    const double difference = std::remainder(edge.path_xyyaw[i] - edge.path_xyyaw[i - 3], 2.0 * kPi);
+    turn += std::abs(difference);
+  }
+  return turn;
+}
+}  // namespace
+
+RouteGraph RouteGraph::load(const std::string & path)
+{
+  const auto root = YAML::LoadFile(path);
+  RouteGraph graph;
+  std::unordered_set<std::string> region_ids;
+  for (const auto & item : root["regions"]) {
+    Region region;
+    region.id = item["id"].as<std::string>();
+    if (!region_ids.insert(region.id).second) {
+      throw std::runtime_error("Topological region IDs must be unique");
+    }
+    for (const auto & point : item["polygon"]) {
+      const double x = point[0].as<double>();
+      const double y = point[1].as<double>();
+      if (!std::isfinite(x) || !std::isfinite(y)) {
+        throw std::runtime_error("Region polygon coordinates must be finite");
+      }
+      region.polygon.push_back({x, y});
+    }
+    if (region.polygon.size() < 3) {
+      throw std::runtime_error("Each topological region must have at least three polygon points");
+    }
+    graph.regions_.push_back(std::move(region));
+  }
+
+  std::unordered_map<std::string, std::size_t> node_indices;
+  for (const auto & item : root["nodes"]) {
+    RouteNode node{
+      item["id"].as<std::string>(), item["region"].as<std::string>(),
+      item["x"].as<double>(), item["y"].as<double>(), item["yaw"].as<double>()};
+    if (!std::isfinite(node.x) || !std::isfinite(node.y) || !std::isfinite(node.yaw)) {
+      throw std::runtime_error("Topological node coordinates and heading must be finite");
+    }
+    if (!region_ids.count(node.region)) {
+      throw std::runtime_error("Every topological node must belong to a defined region");
+    }
+    if (!node_indices.emplace(node.id, graph.nodes_.size()).second) {
+      throw std::runtime_error("Topological node IDs must be unique");
+    }
+    graph.nodes_.push_back(std::move(node));
+  }
+
+  for (const auto & item : root["edges"]) {
+    RouteEdge edge;
+    edge.from = item["from"].as<std::string>();
+    edge.to = item["to"].as<std::string>();
+    edge.width = item["width"].as<double>();
+    edge.risk = item["risk"].as<double>();
+    edge.reverse_required = item["reverse_required"].as<bool>();
+    for (const auto & point : item["path"]) {
+      edge.path_xyyaw.push_back(point[0].as<double>());
+      edge.path_xyyaw.push_back(point[1].as<double>());
+      edge.path_xyyaw.push_back(point[2].as<double>());
+    }
+    if (!node_indices.count(edge.from) || !node_indices.count(edge.to)) {
+      throw std::runtime_error("Every route edge must reference existing nodes");
+    }
+    if (edge.path_xyyaw.size() < 6 || edge.path_xyyaw.size() % 3 != 0) {
+      throw std::runtime_error("Every edge must contain at least two [x, y, yaw] poses");
+    }
+    if (!std::isfinite(edge.width) || edge.width <= 0.0 ||
+      !std::isfinite(edge.risk) || edge.risk < 0.0 || edge.risk > 1.0)
+    {
+      throw std::runtime_error("Edge width must be positive and edge risk must be in [0, 1]");
+    }
+    for (const double value : edge.path_xyyaw) {
+      if (!std::isfinite(value)) {
+        throw std::runtime_error("Edge path coordinates and headings must be finite");
+      }
+    }
+    const auto & from = graph.nodes_[node_indices.at(edge.from)];
+    const auto & to = graph.nodes_[node_indices.at(edge.to)];
+    if (std::hypot(edge.path_xyyaw.front() - from.x, edge.path_xyyaw[1] - from.y) > 0.05 ||
+      std::hypot(edge.path_xyyaw[edge.path_xyyaw.size() - 3] - to.x,
+      edge.path_xyyaw[edge.path_xyyaw.size() - 2] - to.y) > 0.05)
+    {
+      throw std::runtime_error("Edge path endpoints must match the referenced node coordinates");
+    }
+    if (std::abs(std::remainder(edge.path_xyyaw[2] - from.yaw, 2.0 * kPi)) > 0.35 ||
+      std::abs(std::remainder(edge.path_xyyaw.back() - to.yaw, 2.0 * kPi)) > 0.35)
+    {
+      throw std::runtime_error("Edge path endpoint headings must match the referenced nodes");
+    }
+    graph.edges_.push_back(std::move(edge));
+  }
+  return graph;
+}
+
+std::string RouteGraph::regionAt(double x, double y) const
+{
+  for (const auto & region : regions_) {
+    if (pointInPolygon(x, y, region.polygon)) {
+      return region.id;
+    }
+  }
+  return {};
+}
+
+std::vector<std::size_t> RouteGraph::nodesInRegion(const std::string & region) const
+{
+  std::vector<std::size_t> result;
+  for (std::size_t i = 0; i < nodes_.size(); ++i) {
+    if (nodes_[i].region == region) {
+      result.push_back(i);
+    }
+  }
+  return result;
+}
+
+RouteResult RouteGraph::shortestRoute(
+  std::size_t start_node, std::size_t goal_node, const ProfileCost & profile,
+  const std::vector<bool> & edge_available) const
+{
+  if (start_node >= nodes_.size() || goal_node >= nodes_.size()) {
+    throw std::out_of_range("Topological node index is out of range");
+  }
+  if (!edge_available.empty() && edge_available.size() != edges_.size()) {
+    throw std::invalid_argument("Edge availability vector must match the route graph");
+  }
+
+  struct QueueEntry
+  {
+    double cost;
+    std::size_t node;
+    bool operator>(const QueueEntry & other) const {return cost > other.cost;}
+  };
+
+  const double infinity = std::numeric_limits<double>::infinity();
+  std::vector<double> costs(nodes_.size(), infinity);
+  std::vector<std::size_t> previous_node(nodes_.size(), nodes_.size());
+  std::vector<std::size_t> previous_edge(nodes_.size(), edges_.size());
+  std::unordered_map<std::string, std::size_t> node_indices;
+  for (std::size_t i = 0; i < nodes_.size(); ++i) {
+    node_indices.emplace(nodes_[i].id, i);
+  }
+
+  std::priority_queue<QueueEntry, std::vector<QueueEntry>, std::greater<QueueEntry>> queue;
+  costs[start_node] = 0.0;
+  queue.push({0.0, start_node});
+
+  while (!queue.empty()) {
+    const auto current = queue.top();
+    queue.pop();
+    if (current.cost > costs[current.node]) {
+      continue;
+    }
+    if (current.node == goal_node) {
+      break;
+    }
+    for (std::size_t edge_index = 0; edge_index < edges_.size(); ++edge_index) {
+      const auto & candidate = edges_[edge_index];
+      if ((!edge_available.empty() && !edge_available[edge_index]) ||
+        candidate.from != nodes_[current.node].id || candidate.width < profile.minimum_width ||
+        (candidate.reverse_required && !profile.allow_reverse))
+      {
+        continue;
+      }
+      const double turn = routeTurn(candidate);
+      if (turn > profile.maximum_turn) {
+        continue;
+      }
+      const auto target = node_indices.at(candidate.to);
+      const double next_cost = current.cost + edgeCost(candidate, routeLength(candidate), turn, profile);
+      if (next_cost < costs[target]) {
+        costs[target] = next_cost;
+        previous_node[target] = current.node;
+        previous_edge[target] = edge_index;
+        queue.push({next_cost, target});
+      }
+    }
+  }
+
+  if (!std::isfinite(costs[goal_node])) {
+    return {{}, infinity};
+  }
+  std::vector<std::size_t> route;
+  for (std::size_t node = goal_node; node != start_node; node = previous_node[node]) {
+    if (previous_edge[node] >= edges_.size()) {
+      return {{}, infinity};
+    }
+    route.push_back(previous_edge[node]);
+  }
+  std::reverse(route.begin(), route.end());
+  return {std::move(route), costs[goal_node]};
+}
+
+const RouteNode & RouteGraph::node(std::size_t index) const {return nodes_.at(index);}
+const RouteEdge & RouteGraph::edge(std::size_t index) const {return edges_.at(index);}
+const std::vector<RouteNode> & RouteGraph::nodes() const {return nodes_;}
+const std::vector<RouteEdge> & RouteGraph::edges() const {return edges_;}
+
+double edgeCost(const RouteEdge & edge, double length, double turn, const ProfileCost & profile)
+{
+  const double narrow_distance = std::max(0.0, profile.preferred_width - edge.width);
+  const double narrow_cost = profile.narrow_weight * narrow_distance * narrow_distance;
+  const double risk_cost = profile.risk_weight * edge.risk;
+  const double turn_cost = profile.turn_weight * turn;
+  const double reverse_cost = edge.reverse_required ? profile.reverse_penalty : 0.0;
+  return length / profile.speed + narrow_cost + risk_cost + turn_cost + reverse_cost;
+}
+
+}  // namespace chair_topological_planner

@@ -1,0 +1,8 @@
+<library path="chair_topological_planner">
+  <class
+    name="chair_topological_planner/ModeAwareTopologicalPlanner"
+    type="chair_topological_planner::ModeAwareTopologicalPlanner"
+    base_class_type="nav2_core::GlobalPlanner">
+    <description>Mode-aware route selection with Smac Lattice metric connectors.</description>
+  </class>
+</library>
