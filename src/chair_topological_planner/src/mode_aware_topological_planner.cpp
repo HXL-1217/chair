@@ -1,5 +1,6 @@
 #include "chair_topological_planner/mode_aware_topological_planner.hpp"
 
+#include "chair_topological_planner/costmap_geometry.hpp"
 #include "chair_topological_planner/unified_search.hpp"
 #include "nav2_costmap_2d/cost_values.hpp"
 #include "nav2_costmap_2d/footprint.hpp"
@@ -52,28 +53,6 @@ struct RiskMap
   unsigned int width{0};
   unsigned int height{0};
   std::vector<float> values;
-};
-
-struct ClearanceMap
-{
-  unsigned int width{0};
-  unsigned int height{0};
-  double resolution{0.0};
-  std::vector<float> obstacle_distance;
-};
-
-struct BlockedIntegral
-{
-  unsigned int width{0};
-  unsigned int height{0};
-  std::vector<std::uint32_t> sums;
-};
-
-struct FootprintRow
-{
-  int y;
-  int min_x;
-  int max_x;
 };
 
 struct PoseEvaluation
@@ -203,7 +182,7 @@ ClearanceMap buildClearanceMap(nav2_costmap_2d::Costmap2D & costmap)
           costmap.getCost(x, y), nav2_costmap_2d::LETHAL_OBSTACLE,
           nav2_costmap_2d::NO_INFORMATION))
       {
-        distances[static_cast<std::size_t>(y) * result.width + x] = 0.0;
+        distances[gridIndex(x, y, result.width)] = 0.0;
       }
     }
   }
@@ -213,21 +192,21 @@ ClearanceMap buildClearanceMap(nav2_costmap_2d::Costmap2D & costmap)
   for (unsigned int y = 0; y < result.height; ++y) {
     input.assign(result.width, std::numeric_limits<double>::infinity());
     for (unsigned int x = 0; x < result.width; ++x) {
-      input[x] = distances[static_cast<std::size_t>(y) * result.width + x];
+      input[x] = distances[gridIndex(x, y, result.width)];
     }
     distanceTransform1D(input, output);
     for (unsigned int x = 0; x < result.width; ++x) {
-      distances[static_cast<std::size_t>(y) * result.width + x] = output[x];
+      distances[gridIndex(x, y, result.width)] = output[x];
     }
   }
   for (unsigned int x = 0; x < result.width; ++x) {
     input.assign(result.height, std::numeric_limits<double>::infinity());
     for (unsigned int y = 0; y < result.height; ++y) {
-      input[y] = distances[static_cast<std::size_t>(y) * result.width + x];
+      input[y] = distances[gridIndex(x, y, result.width)];
     }
     distanceTransform1D(input, output);
     for (unsigned int y = 0; y < result.height; ++y) {
-      distances[static_cast<std::size_t>(y) * result.width + x] = output[y];
+      distances[gridIndex(x, y, result.width)] = output[y];
     }
   }
 
@@ -440,7 +419,8 @@ RiskMap buildRiskMap(
           double world_x, world_y;
           costmap.mapToWorld(map_x, map_y, world_x, world_y);
           if (pointSegmentDistance(world_x, world_y, x1, y1, x2, y2) <= search_radius) {
-            const auto index = static_cast<std::size_t>(map_y) * result.width + map_x;
+            const auto index = gridIndex(
+              static_cast<unsigned int>(map_x), static_cast<unsigned int>(map_y), result.width);
             result.values[index] = std::max(result.values[index], static_cast<float>(edge.risk));
           }
         }
@@ -519,6 +499,7 @@ void ModeAwareTopologicalPlanner::configure(
   declareAndRead(
     node, name_ + ".risk_weight", std::vector<double>(kProfileCount, 1.0), risk_weight_);
   declareAndRead(node, name_ + ".allow_reverse", std::vector<int64_t>(kProfileCount, 0), allow_reverse_);
+  admissible_heuristic_ = node->declare_parameter<bool>(name_ + ".admissible_heuristic", true);
   for (const double preferred : preferred_clearance_) {
     if (preferred <= 0.0) {
       throw std::runtime_error(name_ + ".preferred_clearance values must be greater than zero");
@@ -532,6 +513,14 @@ void ModeAwareTopologicalPlanner::configure(
   node->get_parameter(name_ + ".Smac.allow_reverse_expansion", allow_reverse_expansion_);
   if (max_iterations_ <= 0 || !std::isfinite(max_planning_time_) || max_planning_time_ <= 0.0) {
     throw std::runtime_error("Smac max_iterations and max_planning_time must be positive");
+  }
+  if (!allow_reverse_expansion_ &&
+    std::any_of(allow_reverse_.begin(), allow_reverse_.end(), [](int64_t value) {return value != 0;}))
+  {
+    RCLCPP_WARN(
+      node->get_logger(),
+      "%s.allow_reverse enables reverse profiles, but %s.Smac.allow_reverse_expansion is false. "
+      "Reverse expansion remains disabled.", name_.c_str(), name_.c_str());
   }
 
   const auto profile_topic = node->declare_parameter<std::string>(
@@ -636,6 +625,7 @@ nav_msgs::msg::Path ModeAwareTopologicalPlanner::createPlan(
   const double preferred_clearance = preferred_clearance_.at(mode_index);
   const double clearance_weight = clearance_weight_.at(mode_index);
   const double risk_weight = risk_weight_.at(mode_index);
+  const bool mode_allows_reverse = allow_reverse_.at(mode_index) != 0;
   int iteration_limit = max_iterations_;
   double planning_time_limit = max_planning_time_;
   if (auto node = parent_.lock()) {
@@ -808,50 +798,16 @@ nav_msgs::msg::Path ModeAwareTopologicalPlanner::createPlan(
         store_evaluation({2U, 0.0F, 0.0F});
         return std::nullopt;
       }
-      const std::size_t cell_index = static_cast<std::size_t>(map_y) * size_x + map_x;
-      const double center_obstacle_distance = clearance_map.obstacle_distance[cell_index];
-      const bool needs_exact_footprint_check = center_obstacle_distance <=
-        footprint_radius + obstacle_cell_radius;
-      if (needs_exact_footprint_check) {
-        const std::size_t stride = static_cast<std::size_t>(blocked_integral.width) + 1;
-        for (const auto & row : footprint_masks.at(heading)) {
-          const int obstacle_y = static_cast<int>(map_y) + row.y;
-          const int min_x = static_cast<int>(map_x) + row.min_x;
-          const int max_x = static_cast<int>(map_x) + row.max_x;
-          if (obstacle_y < 0 || obstacle_y >= static_cast<int>(blocked_integral.height) ||
-            min_x < 0 || max_x >= static_cast<int>(blocked_integral.width))
-          {
-            store_evaluation({2U, 0.0F, 0.0F});
-            return std::nullopt;
-          }
-          const std::size_t row_offset = static_cast<std::size_t>(obstacle_y) * stride;
-          const std::size_t x0 = static_cast<std::size_t>(min_x);
-          const std::size_t x1 = static_cast<std::size_t>(max_x) + 1;
-          const std::uint32_t occupied = blocked_integral.sums[row_offset + x1] -
-            blocked_integral.sums[row_offset + x0];
-          if (occupied != 0U) {
-            store_evaluation({2U, 0.0F, 0.0F});
-            return std::nullopt;
-          }
-        }
+      if (needsExactFootprintCheck(
+          clearance_map, map_x, map_y, footprint_radius, obstacle_cell_radius) &&
+        footprintCollides(blocked_integral, footprint_masks.at(heading), map_x, map_y))
+      {
+        store_evaluation({2U, 0.0F, 0.0F});
+        return std::nullopt;
       }
-      double clearance = std::numeric_limits<double>::infinity();
-      for (const auto & offset : footprint_clearance_offsets[heading]) {
-        const int boundary_x = static_cast<int>(map_x) + offset.first;
-        const int boundary_y = static_cast<int>(map_y) + offset.second;
-        if (boundary_x < 0 || boundary_y < 0 ||
-          boundary_x >= static_cast<int>(clearance_map.width) ||
-          boundary_y >= static_cast<int>(clearance_map.height))
-        {
-          clearance = 0.0;
-          break;
-        }
-        const auto index = static_cast<std::size_t>(boundary_y) * clearance_map.width +
-          static_cast<unsigned int>(boundary_x);
-        clearance = std::min(
-          clearance, static_cast<double>(clearance_map.obstacle_distance[index]) - obstacle_cell_radius);
-      }
-      const double risk = risk_map.values[static_cast<std::size_t>(map_y) * risk_map.width + map_x];
+      const double clearance = minimumBoundaryClearance(
+        clearance_map, footprint_clearance_offsets[heading], map_x, map_y, obstacle_cell_radius);
+      const double risk = risk_map.values[gridIndex(map_x, map_y, risk_map.width)];
       PoseEvaluation evaluation{
         1U, static_cast<float>(std::max(0.0, clearance)), static_cast<float>(risk)};
       store_evaluation(evaluation);
@@ -935,7 +891,7 @@ nav_msgs::msg::Path ModeAwareTopologicalPlanner::createPlan(
     static_cast<std::size_t>(size_x) * size_y);
   if (graph_) {
     for (const auto & edge : graph_->edges()) {
-      if (edge.reverse_required && allow_reverse_.at(mode_index) == 0) {
+      if (edge.reverse_required && !mode_allows_reverse) {
         continue;
       }
       const auto from_index = graph_->nodeIndex(edge.from);
@@ -1043,16 +999,17 @@ nav_msgs::msg::Path ModeAwareTopologicalPlanner::createPlan(
       return PoseSample{world_x, world_y, motion_table.getAngleFromBin(heading)};
     };
   const auto heuristic = [&](std::uint64_t state) {
-      unsigned int x, y, heading;
-      decodeState(state, size_x, heading_count, x, y, heading);
       const auto pose = stateWorldPosition(state);
       const double euclidean = std::hypot(goal_world_x - pose.x, goal_world_y - pose.y);
       unsigned int map_x, map_y;
-      const double obstacle_distance = worldToLattice(pose.x, pose.y, map_x, map_y) &&
-        costmap_->worldToMap(pose.x, pose.y, map_x, map_y) ?
-        obstacle_distance_field[static_cast<std::size_t>(map_y) * costmap_size_x + map_x] :
-        std::numeric_limits<double>::infinity();
-      return std::max(euclidean, std::isfinite(obstacle_distance) ? obstacle_distance : 0.0);
+      double obstacle_distance = 0.0;
+      if (costmap_->worldToMap(pose.x, pose.y, map_x, map_y)) {
+        const double field_distance = obstacle_distance_field[
+          gridIndex(map_x, map_y, costmap_size_x)];
+        obstacle_distance = obstacleDistanceLowerBound(
+          field_distance, costmap_resolution, admissible_heuristic_);
+      }
+      return std::max(euclidean, obstacle_distance);
     };
   const auto tieBreak = [&](std::uint64_t state) {
       const auto pose = stateWorldPosition(state);
@@ -1192,7 +1149,7 @@ nav_msgs::msg::Path ModeAwareTopologicalPlanner::createPlan(
         map_origin_y + map_height - world_y});
       const auto cell = static_cast<std::size_t>(y) * size_x + x;
       const double obstacle_clearance = in_costmap ?
-        clearance_map.obstacle_distance[static_cast<std::size_t>(map_y) * costmap_size_x + map_x] -
+        clearance_map.obstacle_distance[gridIndex(map_x, map_y, clearance_map.width)] -
         obstacle_cell_radius : 0.0;
       free_rotation_cells[cell] = obstacle_clearance >= footprint_radius &&
         map_edge_clearance >= footprint_radius ? 1U : 0U;
@@ -1367,7 +1324,7 @@ nav_msgs::msg::Path ModeAwareTopologicalPlanner::createPlan(
       if (can_rotate_freely) {
         for (unsigned int source_heading = 0; source_heading < heading_count; ++source_heading) {
           add_primitives(source_heading, source_heading, false);
-          if (allow_reverse_expansion_) {
+          if (reverseExpansionAllowed(allow_reverse_expansion_, mode_allows_reverse)) {
             const unsigned int reverse_heading =
               (source_heading + heading_count - heading_count / 2) % heading_count;
             add_primitives(source_heading, reverse_heading, true);
@@ -1375,7 +1332,7 @@ nav_msgs::msg::Path ModeAwareTopologicalPlanner::createPlan(
         }
       } else {
         add_primitives(current_heading, current_heading, false);
-        if (allow_reverse_expansion_) {
+        if (reverseExpansionAllowed(allow_reverse_expansion_, mode_allows_reverse)) {
           const unsigned int reverse_heading =
             (current_heading + heading_count - heading_count / 2) % heading_count;
           add_primitives(current_heading, reverse_heading, true);

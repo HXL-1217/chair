@@ -49,6 +49,7 @@ private:
   int max_iterations_{100000};
   double max_planning_time_{2.0};
   bool allow_reverse_expansion_{false};
+  bool admissible_heuristic_{true};
   mutable std::mutex profile_mutex_;
   std::mutex planning_mutex_;
   int mode_{0};

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <queue>
 #include <unordered_map>
@@ -37,6 +38,26 @@ inline double integratedSegmentCost(
     clearancePenalty(clearance_end, preferred_clearance));
   const double mean_risk = 0.5 * (risk_start + risk_end);
   return distance * (1.0 + clearance_weight * clearance_cost + risk_weight * mean_risk);
+}
+
+inline bool reverseExpansionAllowed(bool global_enabled, bool mode_enabled)
+{
+  return global_enabled && mode_enabled;
+}
+
+inline double obstacleDistanceLowerBound(
+  double obstacle_distance, double costmap_resolution, bool admissible)
+{
+  if (!std::isfinite(obstacle_distance) || obstacle_distance <= 0.0) {
+    return 0.0;
+  }
+  if (!admissible) {
+    return obstacle_distance;
+  }
+  constexpr double kPi = 3.14159265358979323846;
+  const double costmap_alignment_radius = costmap_resolution * std::sqrt(2.0) * 0.5;
+  return std::max(
+    0.0, obstacle_distance * std::cos(kPi / 8.0) - costmap_alignment_radius);
 }
 
 template<typename StateT, typename ActionT>

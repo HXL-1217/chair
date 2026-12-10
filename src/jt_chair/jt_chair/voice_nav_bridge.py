@@ -120,7 +120,11 @@ class VoiceNavBridge(Node):
     # 配置文件读写逻辑
     # ==========================================
     def load_waypoints(self):
-        self.config_path = '/home/orangepi/slam_ws/src/jt_chair/config/waypoints_config.json'
+        self.declare_parameter(
+            'waypoints_config_path',
+            '/home/orangepi/slam_ws/src/jt_chair/config/waypoints_config.json')
+        self.config_path = self.get_parameter(
+            'waypoints_config_path').get_parameter_value().string_value
         
         if os.path.exists(self.config_path):
             try:

@@ -255,7 +255,10 @@ def generate_launch_description():
         default=os.path.join(jt_chair_share, 'config', 'double_localization.yaml')
     )
 
-    map_file = "/home/orangepi/slam_ws/src/jt_chair/map/hall"
+    map_file = LaunchConfiguration(
+        'map_file',
+        default='/home/orangepi/slam_ws/src/jt_chair/map/hall'
+    )
     
 
     # nav2 params
@@ -442,6 +445,11 @@ def generate_launch_description():
             'slam_params_file',
             default_value=os.path.join(jt_chair_share, 'config', 'double_localization.yaml'),
             description='slam_toolbox localization params yaml'
+        ),
+        DeclareLaunchArgument(
+            'map_file',
+            default_value='/home/orangepi/slam_ws/src/jt_chair/map/hall',
+            description='SLAM Toolbox pose graph file'
         ),
         DeclareLaunchArgument(
             'nav2_params_file',

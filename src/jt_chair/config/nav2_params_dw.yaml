@@ -260,6 +260,7 @@ planner_server:
       clearance_weight: [1.0, 1.0, 1.0]
       risk_weight: [1.0, 1.0, 1.0]
       allow_reverse: [0, 0, 0]
+      admissible_heuristic: true
       Smac:
         lattice_filepath: "$(find-pkg-share nav2_smac_planner)/sample_primitives/5cm_resolution/0.5m_turning_radius/diff/output.json"
         tolerance: 0.5

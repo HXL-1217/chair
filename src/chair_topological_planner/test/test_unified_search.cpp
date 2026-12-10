@@ -1,3 +1,4 @@
+#include "chair_topological_planner/costmap_geometry.hpp"
 #include "chair_topological_planner/route_graph.hpp"
 #include "chair_topological_planner/unified_search.hpp"
 
@@ -9,6 +10,7 @@
 #include <limits>
 #include <queue>
 #include <unordered_map>
+#include <vector>
 
 namespace chair_topological_planner
 {
@@ -121,6 +123,81 @@ TEST(UnifiedSearch, RegionsAssociateNodesAndAllowTwoDirectedMacroEdges)
   EXPECT_EQ(graph.edge(1).from, "center_exit");
   EXPECT_DOUBLE_EQ(graph.edge(0).risk, 0.25);
   EXPECT_DOUBLE_EQ(graph.edge(1).risk, 0.50);
+}
+
+TEST(CostmapGeometry, UsesCostmapWidthForClearanceAndExactFootprintChecks)
+{
+  constexpr unsigned int costmap_width = 600;
+  constexpr unsigned int costmap_height = 400;
+  constexpr unsigned int map_x = 500;
+  constexpr unsigned int map_y = 300;
+  ClearanceMap clearance_map{
+    costmap_width, costmap_height, 0.02,
+    std::vector<float>(static_cast<std::size_t>(costmap_width) * costmap_height, 10.0F)};
+
+  const auto correct_index = gridIndex(map_x, map_y, clearance_map.width);
+  const auto wrong_lattice_stride_index =
+    static_cast<std::size_t>(map_y) * 240U + map_x;
+  ASSERT_NE(correct_index, wrong_lattice_stride_index);
+  clearance_map.obstacle_distance[correct_index] = 0.05F;
+  EXPECT_TRUE(needsExactFootprintCheck(clearance_map, map_x, map_y, 0.20, 0.02));
+  EXPECT_FLOAT_EQ(clearance_map.obstacle_distance[wrong_lattice_stride_index], 10.0F);
+
+  BlockedIntegral blocked_integral{
+    costmap_width, costmap_height,
+    std::vector<std::uint32_t>(
+      static_cast<std::size_t>(costmap_width + 1U) * costmap_height, 0U)};
+  const unsigned int obstacle_x = map_x + 1U;
+  const auto stride = static_cast<std::size_t>(costmap_width) + 1U;
+  for (unsigned int y = 0; y < costmap_height; ++y) {
+    for (unsigned int x = 0; x < costmap_width; ++x) {
+      const auto row_offset = static_cast<std::size_t>(y) * stride;
+      blocked_integral.sums[row_offset + x + 1U] =
+        blocked_integral.sums[row_offset + x] + (x == obstacle_x && y == map_y ? 1U : 0U);
+    }
+  }
+  const std::vector<FootprintRow> footprint_rows{{0, 1, 1}};
+  EXPECT_TRUE(footprintCollides(blocked_integral, footprint_rows, map_x, map_y));
+}
+
+TEST(CostmapGeometry, BoundaryClearanceUsesTheCorrectRowStride)
+{
+  constexpr unsigned int width = 600;
+  constexpr unsigned int height = 400;
+  constexpr unsigned int map_x = 500;
+  constexpr unsigned int map_y = 300;
+  ClearanceMap clearance_map{
+    width, height, 0.02,
+    std::vector<float>(static_cast<std::size_t>(width) * height, 1.0F)};
+  clearance_map.obstacle_distance[gridIndex(map_x, map_y, width)] = 0.42F;
+  clearance_map.obstacle_distance[gridIndex(map_x + 1U, map_y, width)] = 0.30F;
+
+  EXPECT_NEAR(
+    minimumBoundaryClearance(
+      clearance_map, {{0, 0}, {1, 0}}, map_x, map_y, 0.02),
+    0.28, 1e-6);
+}
+
+TEST(UnifiedSearch, ReverseExpansionRequiresGlobalAndModePermission)
+{
+  EXPECT_FALSE(reverseExpansionAllowed(false, false));
+  EXPECT_FALSE(reverseExpansionAllowed(false, true));
+  EXPECT_FALSE(reverseExpansionAllowed(true, false));
+  EXPECT_TRUE(reverseExpansionAllowed(true, true));
+}
+
+TEST(UnifiedSearch, AdmissibleObstacleHeuristicIsAValidLowerBound)
+{
+  const double reference_distance = 4.0;
+  const double euclidean_distance = 2.0;
+  const double strict_distance = obstacleDistanceLowerBound(reference_distance, 0.02, true);
+  const double loose_distance = obstacleDistanceLowerBound(reference_distance, 0.02, false);
+
+  EXPECT_LE(strict_distance, reference_distance);
+  EXPECT_GT(strict_distance, euclidean_distance);
+  EXPECT_DOUBLE_EQ(loose_distance, reference_distance);
+  EXPECT_LT(strict_distance, loose_distance);
+  EXPECT_DOUBLE_EQ(obstacleDistanceLowerBound(std::numeric_limits<double>::infinity(), 0.02, true), 0.0);
 }
 
 }  // namespace chair_topological_planner
