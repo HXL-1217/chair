@@ -1,0 +1,86 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Map
+      Name: Map
+      Enabled: true
+      Alpha: 1
+      Draw Behind: true
+      Topic:
+        Value: /map
+        Depth: 1
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Annotated Graph
+      Enabled: true
+      Topic:
+        Value: /topology_preview/graph
+        Depth: 1
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+    - Class: rviz_default_plugins/Path
+      Name: Global Path
+      Enabled: true
+      Color: 24; 153; 95
+      Line Style: Billboards
+      Line Width: 0.06
+      Offset:
+        Z: 0.08
+      Topic:
+        Value: /topology_preview/path
+        Depth: 1
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+    - Class: rviz_default_plugins/Pose
+      Name: Start
+      Enabled: true
+      Shape: Arrow
+      Color: 21; 86; 218
+      Shaft Length: 0.27
+      Head Length: 0.14
+      Topic:
+        Value: /topology_preview/start
+        Depth: 1
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+    - Class: rviz_default_plugins/Pose
+      Name: Goal
+      Enabled: true
+      Shape: Arrow
+      Color: 202; 58; 58
+      Shaft Length: 0.27
+      Head Length: 0.14
+      Topic:
+        Value: /topology_preview/goal
+        Depth: 1
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+  Global Options:
+    Background Color: 48; 48; 48
+    Fixed Frame: map
+    Frame Rate: 30
+  Name: root
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/SetInitialPose
+      Topic:
+        Value: /initialpose
+    - Class: rviz_default_plugins/SetGoal
+      Topic:
+        Value: /goal_pose
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Scale: 60
+      X: 4
+      Y: 4
+      Angle: 0
+      Target Frame: <Fixed Frame>
+Window Geometry:
+  Width: 1100
+  Height: 750

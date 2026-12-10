@@ -19,8 +19,8 @@ namespace chair_topological_planner
 class ModeAwareTopologicalPlanner : public nav2_core::GlobalPlanner
 {
 public:
-  ModeAwareTopologicalPlanner() = default;
-  ~ModeAwareTopologicalPlanner() override = default;
+  ModeAwareTopologicalPlanner();
+  ~ModeAwareTopologicalPlanner() override;
 
   void configure(const rclcpp_lifecycle::LifecycleNode::WeakPtr & parent,
     std::string name, std::shared_ptr<tf2_ros::Buffer> tf,
@@ -32,21 +32,28 @@ public:
     const geometry_msgs::msg::PoseStamped & goal) override;
 
 private:
+  class LatticePlanner;
+  struct ScoredPath;
+
   void profileCallback(const std_msgs::msg::Int32MultiArray::SharedPtr message);
   ProfileCost profileCost(int & selected_mode) const;
   geometry_msgs::msg::PoseStamped nodePose(
-    const RouteNode & node, const std::string & frame) const;
-  bool edgePathIsClear(const RouteEdge & edge) const;
-  nav_msgs::msg::Path planThroughGraph(
+    double x, double y, double yaw) const;
+  bool pathIsClear(const std::vector<double> & path_xyyaw) const;
+  bool joinIsClear(const geometry_msgs::msg::Pose & from, const geometry_msgs::msg::Pose & to) const;
+  ScoredPath planOnMap(const geometry_msgs::msg::PoseStamped & start,
+    const geometry_msgs::msg::PoseStamped & goal, const ProfileCost & profile);
+  ScoredPath planThroughGraph(
     const geometry_msgs::msg::PoseStamped & start,
     const geometry_msgs::msg::PoseStamped & goal,
     const std::string & start_region,
-    const std::string & goal_region);
+    const std::string & goal_region,
+    const ProfileCost & profile);
 
   rclcpp_lifecycle::LifecycleNode::WeakPtr parent_;
   std::shared_ptr<nav2_costmap_2d::Costmap2DROS> costmap_ros_;
   nav2_costmap_2d::Costmap2D * costmap_{nullptr};
-  std::unique_ptr<nav2_smac_planner::SmacPlannerLattice> smac_planner_;
+  std::unique_ptr<LatticePlanner> smac_planner_;
   rclcpp::Subscription<std_msgs::msg::Int32MultiArray>::SharedPtr profile_subscription_;
   std::string name_;
   std::string global_frame_;
@@ -61,6 +68,7 @@ private:
   std::vector<double> speed_level_mps_;
   std::vector<int64_t> allow_reverse_;
   mutable std::mutex profile_mutex_;
+  std::mutex planning_mutex_;
   int mode_{0};
   int speed_level_{1};
 };

@@ -15,7 +15,9 @@ __pycache__/
 *.so
 
 # 忽略建图保存的地图文件
-src/jt_chair/map/
+src/jt_chair/map/*
+!src/jt_chair/map/two_routes_1.yaml
+!src/jt_chair/map/two_routes_1.pgm
 
 # 忽略 ROS/ROS2 录制的大型传感器数据包
 *.bag

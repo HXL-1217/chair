@@ -32,6 +32,7 @@ struct RouteEdge
   double risk;
   bool reverse_required;
   std::vector<double> path_xyyaw;
+  bool straight_from_endpoints{false};
 };
 
 struct ProfileCost
@@ -72,6 +73,7 @@ private:
   std::vector<RouteEdge> edges_;
 };
 
+double routeLength(const RouteEdge & edge);
 double edgeCost(const RouteEdge & edge, double length, double turn, const ProfileCost & profile);
 
 }  // namespace chair_topological_planner

@@ -64,7 +64,8 @@ setup(
     # 把它编译成一个叫 voice_nav_bridge 的可执行节点。
     entry_points={
         'console_scripts': [
-            'voice_nav_bridge = jt_chair.voice_nav_bridge:main'
+            'voice_nav_bridge = jt_chair.voice_nav_bridge:main',
+            'topology_planning_preview = jt_chair.topology_planning_preview:main',
         ],
     },
 

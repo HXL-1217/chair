@@ -31,17 +31,6 @@ bool pointInPolygon(double x, double y, const std::vector<Point2D> & polygon)
   return inside;
 }
 
-double routeLength(const RouteEdge & edge)
-{
-  double length = 0.0;
-  for (std::size_t i = 3; i < edge.path_xyyaw.size(); i += 3) {
-    length += std::hypot(
-      edge.path_xyyaw[i] - edge.path_xyyaw[i - 3],
-      edge.path_xyyaw[i + 1] - edge.path_xyyaw[i - 2]);
-  }
-  return length;
-}
-
 double routeTurn(const RouteEdge & edge)
 {
   double turn = 0.0;
@@ -52,6 +41,17 @@ double routeTurn(const RouteEdge & edge)
   return turn;
 }
 }  // namespace
+
+double routeLength(const RouteEdge & edge)
+{
+  double length = 0.0;
+  for (std::size_t i = 3; i < edge.path_xyyaw.size(); i += 3) {
+    length += std::hypot(
+      edge.path_xyyaw[i] - edge.path_xyyaw[i - 3],
+      edge.path_xyyaw[i + 1] - edge.path_xyyaw[i - 2]);
+  }
+  return length;
+}
 
 RouteGraph RouteGraph::load(const std::string & path)
 {
@@ -82,7 +82,7 @@ RouteGraph RouteGraph::load(const std::string & path)
   for (const auto & item : root["nodes"]) {
     RouteNode node{
       item["id"].as<std::string>(), item["region"].as<std::string>(),
-      item["x"].as<double>(), item["y"].as<double>(), item["yaw"].as<double>()};
+      item["x"].as<double>(), item["y"].as<double>(), item["yaw"].as<double>(0.0)};
     if (!std::isfinite(node.x) || !std::isfinite(node.y) || !std::isfinite(node.yaw)) {
       throw std::runtime_error("Topological node coordinates and heading must be finite");
     }
@@ -102,29 +102,47 @@ RouteGraph RouteGraph::load(const std::string & path)
     edge.width = item["width"].as<double>();
     edge.risk = item["risk"].as<double>();
     edge.reverse_required = item["reverse_required"].as<bool>();
-    for (const auto & point : item["path"]) {
-      edge.path_xyyaw.push_back(point[0].as<double>());
-      edge.path_xyyaw.push_back(point[1].as<double>());
-      edge.path_xyyaw.push_back(point[2].as<double>());
-    }
+    const auto path_points = item["path"];
     if (!node_indices.count(edge.from) || !node_indices.count(edge.to)) {
       throw std::runtime_error("Every route edge must reference existing nodes");
-    }
-    if (edge.path_xyyaw.size() < 6 || edge.path_xyyaw.size() % 3 != 0) {
-      throw std::runtime_error("Every edge must contain at least two [x, y, yaw] poses");
     }
     if (!std::isfinite(edge.width) || edge.width <= 0.0 ||
       !std::isfinite(edge.risk) || edge.risk < 0.0 || edge.risk > 1.0)
     {
       throw std::runtime_error("Edge width must be positive and edge risk must be in [0, 1]");
     }
+    const auto & from = graph.nodes_[node_indices.at(edge.from)];
+    const auto & to = graph.nodes_[node_indices.at(edge.to)];
+    if (!path_points) {
+      const double dx = to.x - from.x;
+      const double dy = to.y - from.y;
+      const double length = std::hypot(dx, dy);
+      if (!std::isfinite(length) || length < 1e-6) {
+        throw std::runtime_error("A straight edge must connect two distinct finite points");
+      }
+      const double heading = std::atan2(dy, dx);
+      const double yaw = edge.reverse_required ? std::remainder(heading + kPi, 2.0 * kPi) : heading;
+      edge.path_xyyaw = {from.x, from.y, yaw, to.x, to.y, yaw};
+      edge.straight_from_endpoints = true;
+      graph.edges_.push_back(std::move(edge));
+      continue;
+    }
+    if (!path_points.IsSequence() || path_points.size() < 2) {
+      throw std::runtime_error("Every explicit edge path must contain at least two [x, y, yaw] poses");
+    }
+    for (const auto & point : path_points) {
+      if (!point.IsSequence() || point.size() != 3) {
+        throw std::runtime_error("Each explicit edge pose must be [x, y, yaw]");
+      }
+      edge.path_xyyaw.push_back(point[0].as<double>());
+      edge.path_xyyaw.push_back(point[1].as<double>());
+      edge.path_xyyaw.push_back(point[2].as<double>());
+    }
     for (const double value : edge.path_xyyaw) {
       if (!std::isfinite(value)) {
         throw std::runtime_error("Edge path coordinates and headings must be finite");
       }
     }
-    const auto & from = graph.nodes_[node_indices.at(edge.from)];
-    const auto & to = graph.nodes_[node_indices.at(edge.to)];
     if (std::hypot(edge.path_xyyaw.front() - from.x, edge.path_xyyaw[1] - from.y) > 0.05 ||
       std::hypot(edge.path_xyyaw[edge.path_xyyaw.size() - 3] - to.x,
       edge.path_xyyaw[edge.path_xyyaw.size() - 2] - to.y) > 0.05)

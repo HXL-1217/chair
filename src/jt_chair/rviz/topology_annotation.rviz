@@ -1,0 +1,49 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Map
+      Name: Map
+      Enabled: true
+      Alpha: 1
+      Draw Behind: false
+      Topic:
+        Value: /map
+        History Policy: Keep Last
+        Depth: 1
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+    - Class: rviz_default_plugins/Marker
+      Name: Topology Segments
+      Enabled: true
+      Topic:
+        Value: /topology_annotation/segments
+        History Policy: Keep Last
+        Depth: 2
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+  Global Options:
+    Background Color: 48; 48; 48
+    Fixed Frame: map
+    Frame Rate: 30
+  Name: root
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/PublishPoint
+      Single click: false
+      Topic:
+        Value: /clicked_point
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Scale: 60
+      X: 4
+      Y: 4
+      Angle: 0
+      Target Frame: <Fixed Frame>
+Window Geometry:
+  Width: 1100
+  Height: 750

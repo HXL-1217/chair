@@ -1,0 +1,41 @@
+regions:
+- id: r1
+  polygon:
+  - - 0.278
+    - 7.722
+  - - 2.464
+    - 7.722
+  - - 2.431
+    - 0.278
+  - - 0.261
+    - 0.311
+- id: r2
+  polygon:
+  - - 5.569
+    - 7.773
+  - - 7.739
+    - 7.756
+  - - 7.755
+    - 0.261
+  - - 5.569
+    - 0.244
+nodes:
+- id: passage_1_a
+  region: r1
+  x: 2.031
+  y: 1.963
+- id: passage_1_b
+  region: r2
+  x: 6.12
+  y: 1.947
+edges:
+- from: passage_1_a
+  to: passage_1_b
+  width: 0.84
+  risk: 0.0
+  reverse_required: false
+- from: passage_1_b
+  to: passage_1_a
+  width: 0.84
+  risk: 0.0
+  reverse_required: false
