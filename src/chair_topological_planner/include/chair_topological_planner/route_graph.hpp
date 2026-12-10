@@ -60,6 +60,8 @@ public:
   static RouteGraph load(const std::string & path);
   std::string regionAt(double x, double y) const;
   std::vector<std::size_t> nodesInRegion(const std::string & region) const;
+  std::size_t nodeIndex(const std::string & id) const;
+  const std::vector<Region> & regions() const;
   RouteResult shortestRoute(std::size_t start_node, std::size_t goal_node,
     const ProfileCost & profile, const std::vector<bool> & edge_available = {}) const;
   const RouteNode & node(std::size_t index) const;

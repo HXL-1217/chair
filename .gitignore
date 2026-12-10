@@ -18,6 +18,8 @@ __pycache__/
 src/jt_chair/map/*
 !src/jt_chair/map/two_routes_1.yaml
 !src/jt_chair/map/two_routes_1.pgm
+!src/jt_chair/map/benchmark_*.yaml
+!src/jt_chair/map/benchmark_*.pgm
 
 # 忽略 ROS/ROS2 录制的大型传感器数据包
 *.bag

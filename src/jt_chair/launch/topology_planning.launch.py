@@ -6,11 +6,13 @@ from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.descriptions import ParameterFile
+from ament_index_python.packages import get_package_share_directory
 from nav2_common.launch import RewrittenYaml
 
 
 def generate_launch_description():
     package_dir = Path(__file__).resolve().parents[1]
+    nav2_smac_dir = Path(get_package_share_directory('nav2_smac_planner'))
     graph = LaunchConfiguration('graph')
     nav2_params = ParameterFile(RewrittenYaml(
         source_file=LaunchConfiguration('params'),
@@ -18,6 +20,7 @@ def generate_launch_description():
             'planner_server.ros__parameters.GridBased.graph_file': graph,
             'planner_server.ros__parameters.GridBased.Smac.lattice_filepath': LaunchConfiguration('lattice'),
             'global_costmap.global_costmap.ros__parameters.obstacle_layer.enabled': 'false',
+            'global_costmap.global_costmap.ros__parameters.resolution': LaunchConfiguration('resolution'),
         },
         convert_types=True,
     ), allow_substs=True)
@@ -29,7 +32,10 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'params', default_value=str(package_dir / 'config' / 'nav2_params_wheelchair.yaml')),
         DeclareLaunchArgument(
-            'lattice', default_value=str(package_dir / 'config' / 'primitives_diff_2cm_32.json')),
+            'lattice', default_value=str(
+                nav2_smac_dir / 'sample_primitives' / '5cm_resolution' /
+                '0.5m_turning_radius' / 'diff' / 'output.json')),
+        DeclareLaunchArgument('resolution', default_value='0.05'),
         DeclareLaunchArgument('rviz', default_value='true'),
         Node(
             package='tf2_ros', executable='static_transform_publisher',

@@ -2,7 +2,7 @@
 
 ## 研究问题
 
-本工程原先把全局规划交给 Nav2 `SmacPlannerLattice`，由 MPPI 跟踪路径。当前全局规划器会同时评估两种候选：在拓扑图上搜索并沿人工标定通道行驶，或让 Smac State Lattice 在地图上绕过人工标定的通道口并搜索未标注的通行区域。规划器按同一代价单位选取代价较低的可行路径。拓扑候选的入口连接、出口连接和标注路径按机器人 footprint 做碰撞检查。
+本工程原先把全局规划交给 Nav2 `SmacPlannerLattice`，由 MPPI 跟踪路径。当前插件在同一个 State Lattice A* 中扩展两类转移。普通运动基元覆盖整张地图，人工标定的拓扑边作为可选宏边加入同一个搜索队列。搜索允许连续经过多个区域和多条宏边，最终路径只由一次统一的状态搜索产生。
 
 这里的 profile 是 `/drive_profile` 中的 `mode`，速度档来自同一消息的 `speed_level`。当前工程只定义了二者取值为 0、1、2，没有定义各驾驶模式对应的转弯能力、倒车许可或窄道通过能力。因此默认规划参数保持中性，实测标定前不把 `profile_0`、`profile_1`、`profile_2` 赋予具体驾驶含义。profile 参数按编号分别配置，等 MPC 模式和轮椅实测结果确定后再映射。
 
@@ -10,7 +10,7 @@
 
 拓扑图与度量路径的分层规划已有明确先例。NavTopo 使用高层 Dijkstra 拓扑路线和低层局部度量规划，并在仿真中与度量地图方案比较。因此，“把房间抽象成图”或“分层规划”本身不应单独作为论文创新点。[1]
 
-Nav2 Route Server 已支持路线图、距离/时间评分、边静态惩罚、语义评分、动态边代价和代价地图评分。这说明“给窄道加固定惩罚”也已有工程实现。Route Server 作为独立路线服务器，可以补充 Planner Server 的自由空间规划。[2] 当前工程的 `NavigateToPose` 使用 Planner Server 的规划插件接口，所以本实现注册为 `nav2_core::GlobalPlanner` 插件，并在其中保留 Smac Lattice 连接段，使拓扑路线选择接入现有规划请求。
+Nav2 Route Server 已支持路线图、距离/时间评分、边静态惩罚、语义评分、动态边代价和代价地图评分。这说明“给窄道加固定惩罚”也已有工程实现。Route Server 作为独立路线服务器，可以补充 Planner Server 的自由空间规划。[2] 当前工程的 `NavigateToPose` 使用 Planner Server 的规划插件接口，所以本实现注册为 `nav2_core::GlobalPlanner` 插件，并在其中复用 Smac State Lattice 的运动基元定义。
 
 Kuipers 的 Spatial Semantic Hierarchy 和 Choset、Burdick 的 Generalized Voronoi Graph 是空间层级表示与拓扑/骨架路线的早期基础文献。它们支持拓扑路线表示的背景论证，但不能证明本文的模式感知代价具有新颖性。[3, 4]
 
@@ -18,32 +18,28 @@ Kuipers 的 Spatial Semantic Hierarchy 和 Choset、Burdick 的 Generalized Voro
 
 ## 代价模型
 
-对 profile `q`、速度档 `s` 和图中标注的边 `e`，实现使用
+对 profile `q`，实现使用统一的路径积分代价
 
 ```text
-C(e | q, s) = L(e) / v(s)
-              + lambda_w(q) * max(0, w_pref(q) - w(e))^2
-              + lambda_r(q) * risk(e)
-              + lambda_turn(q) * turn(e)
-              + penalty_reverse(q) * I(reverse_required(e))
+C(P) = Σ (Δs / 1 m) × [1 + w_c φ(c) + w_r ρ]
 ```
 
-其中 `L` 是人工标注边路径长度，`v` 是配置的边速度档标称速度，`w` 是边的最小净宽，`risk` 是人工标注的 0 到 1 归一化风险值，`turn` 是该边路径的累计航向变化量。边在净宽小于 `minimum_width[q]`、累计转角超过 `maximum_turn[q]`、该边要求倒车但 profile 禁止倒车，或 footprint 碰撞检查失败时不可通行。可行边再按上述代价使用 Dijkstra 搜索。
+其中 `c` 是轮椅 footprint 到障碍物的净空，`φ(c) = clamp((c_pref - c) / c_pref, 0, 1)^2`，`ρ` 是风险带上的 `[0, 1]` 风险值。普通运动基元和拓扑宏边都把采样轨迹送入同一个积分函数。碰撞、未知区域和越界状态直接拒绝。区域多边形只用于区域归属和拓扑标注校验，不增加独立成本。
 
-起终点位于不同的已标定区域且两侧都有拓扑节点时，规划器会生成两类候选。拓扑候选由 Dijkstra 选择图边，并用 Smac State Lattice 连接起点、入口、出口和终点。其总成本为 `C_topology = C_graph + (L_path - L_annotated) / v(s)`，其中差值计入入口和出口连接段。地图候选由 State Lattice 在私有 costmap 副本上搜索，代价为 `C_map = L_map / v(s)`。为避免地图候选把已标定通道当作无惩罚捷径，副本会临时封住每条标注通道的中段，原始 costmap 不修改。碰撞检查失败或未能连接到实际终点的候选会被舍弃，剩余候选选择总成本较低的一条。其他起终点情况沿用地图层规划。
+拓扑边的 `width` 用于生成标注线周围的风险带，边的 `risk` 投影到风险带中。多个风险带重叠时取最大值。这样，未标注但可通行的宽通道仍由普通运动基元参与搜索，标注通道也会因净空和风险在同一目标函数中受到评价。当前配置为 `preferred_clearance = 0.30 m`，`clearance_weight = 1.0`，`risk_weight = 1.0`，三个 profile 暂用相同值。
 
-当前配置采用 `preferred_width = 1.40 m`、`narrow_weight = 60`、`speed_level_mps = 0.50 m/s`，使 `0.84 m` 通道增加 `18.816 s` 惩罚。这张地图的一次默认参数验证得到地图候选 `23.448 s`、拓扑候选 `30.830 s`，因此选择上方宽通道。将窄道权重设为零的对照得到拓扑候选 `12.014 s`、地图候选 `23.448 s`，因此改走下方窄通道。这些是当前地图的初始实验参数，后续应通过轮椅净空测量和重复实验标定。
+当前状态格使用运动基元的 `0.05 m` 网格，碰撞、净空和风险仍在地图服务器提供的 `0.02 m` costmap 上评估。这样避免把地图分辨率误当作 State Lattice 基元分辨率，同时保留原始地图的几何检查。
 
 权重和风险值必须通过实验标定，不能把当前 demo 数值当成轮椅参数。风险值目前是人工输入的图元数据，还不是由定位不确定度或在线障碍观测估计的概率风险。
 
 ## 工程接口
 
 - 插件位于 `src/chair_topological_planner`，类型为 `chair_topological_planner/ModeAwareTopologicalPlanner`。
-- 两套 Nav2 配置都将 `GridBased` 切换为该插件，并将原 Lattice 参数放入其 `Smac` 子命名空间。`graph_file` 为空时，插件直接调用 Smac Lattice，保持现有自由空间规划流程。
+- 两套 Nav2 配置都将 `GridBased` 切换为该插件，并将 State Lattice 基元参数放入其 `Smac` 子命名空间。`graph_file` 为空时，插件仍使用同一套统一 State Lattice A*，只是没有宏边和风险带。
 - 启用人工图时，`graph_file` 指向 YAML 图文件。坐标以 `map` 全局坐标系的米为单位。`regions` 保存区域多边形，`nodes` 保存端点的 `region`、`x`、`y`，`edges` 用 `from`、`to` 引用两个端点，并记录 `width`、`risk` 和 `reverse_required`。
-- 省略 `path` 的边由端点直接连成直线。规划器从行驶方向推算入口和出口的朝向，用于 Smac 连接、footprint 检查和 `nav_msgs/Path`。规划器依次拼接起点到入口的 Smac 路径、沿拓扑线段按代价地图分辨率采样的路径、出口到终点的 Smac 路径。反向通行由交换 `from` 和 `to` 的第二条边表示。旧图的显式 `[x, y, yaw]` 路径也可加载。
-- `minimum_width`、`preferred_width`、各代价权重和 `maximum_turn` 都是长度为 3 的参数数组，对应 mode 0、1、2。`speed_level_mps` 同样是长度为 3 的数组，对应速度档 0、1、2。`allow_reverse` 是 0/1 数组。
-- 起终点处于不同的已标定区域且两侧都有拓扑节点时，插件比较地图绕行与拓扑路线。地图候选在 costmap 副本上临时封住已标注通道。其他情况直接使用地图层 State Lattice。
+- 省略 `path` 的边由端点直接连成直线。规划器从行驶方向推算入口和出口的朝向，宏边轨迹与普通运动基元都经过 footprint 检查和统一代价积分。反向通行由交换 `from` 和 `to` 的第二条边表示。旧图的显式 `[x, y, yaw]` 路径也可加载。
+- `preferred_clearance`、`clearance_weight`、`risk_weight` 和 `allow_reverse` 是长度为 3 的参数数组，对应 mode 0、1、2。`Smac.max_iterations` 和 `Smac.max_planning_time` 限制统一搜索的扩展量和时间。
+- 起点和终点按区域多边形确定归属。每条有向拓扑边从其入口状态扩展到出口状态，普通运动基元和拓扑宏边在同一次 A* 中竞争。没有拓扑边的可通行区域仍能直接通过普通基元连接。搜索过程可以穿过多个区域并连续使用多条宏边。
 - profile 改变后，后续一次全局规划请求读取新值。它不主动取消当前路径，也不单独触发重规划。
 - `config/demo_routes.yaml` 是合成算法测试图，只用于证明代价模型能按 profile 改变路线选择，不得作为真实轮椅地图或实车效果证据。
 
@@ -83,7 +79,7 @@ ROS_DOMAIN_ID=147 ROS_LOCALHOST_ONLY=1 ros2 topic info -v /clicked_point --no-da
 
 ## 在 RViz 中预览全局规划
 
-在仓库根目录构建并启动静态地图规划预览。预览使用独立的 ROS 域 `148`，可以与域 `147` 的标定窗口同时打开。启动文件沿用轮椅的 footprint 和规划参数，并为 `0.02 m` 地图加载同分辨率的差速运动基元。运动基元来自 `wheelchair_global_ws` 的 `wheelchair_global_benchmark` 包，配置为 `0.50 m` 转弯半径和 32 个航向。
+在仓库根目录构建并启动静态地图规划预览。预览使用独立的 ROS 域 `148`，可以与域 `147` 的标定窗口同时打开。启动文件沿用轮椅的 footprint 和规划参数，并为 `0.02 m` 地图加载 `0.05 m` 状态格分辨率的差速运动基元。运动基元来自 Nav2 的 `5cm_resolution/0.5m_turning_radius/diff` 配置，使用 16 个航向。
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -97,9 +93,9 @@ ROS_DOMAIN_ID=148 ROS_LOCALHOST_ONLY=1 ros2 launch jt_chair topology_planning.la
 2. 选择 **2D Pose Estimate**，在一个区域内按下鼠标，再朝起点朝向拖动并松开。
 3. 选择 **2D Goal Pose**，在另一个区域内按同样方式设置终点和朝向。绿色线条显示全局路径，终端打印路径长度和位姿数。换终点时可直接再用 **2D Goal Pose**。
 
-在 `two_routes_1` 上可以从左侧 `r1` 的约 `(1.0, 1.96)` 拖向右方，再在右侧 `r2` 的约 `(7.0, 1.96)` 拖向右方。地图层候选会绕过标定的 `0.84 m` 窄道，在上方 `1.40 m` 宽通道搜索；若其总路径代价较低，绿色路径便选择宽通道。交换两点可测试反向规划。预览调用 `ComputePathToPose`。修改图文件后重新启动预览即可加载新图。换用其他分辨率的地图时，用 `map:=` 和 `lattice:=` 指定配套文件。
+在 `two_routes_1` 上可以从左侧 `r1` 的约 `(1.0, 1.96)` 拖向右方，再在右侧 `r2` 的约 `(7.0, 1.96)` 拖向右方。普通运动基元会搜索地图中的宽通道，拓扑宏边会提供标注的窄通道，二者按照统一代价竞争。交换两点可测试反向规划。预览调用 `ComputePathToPose`。修改图文件后重新启动预览即可加载新图。换用其他分辨率的地图时，用 `map:=` 和 `lattice:=` 指定配套文件。
 
-当前宽度惩罚使这组起终点选择宽道。作对照实验时，可在 `nav2_params_wheelchair.yaml` 把三个 `narrow_weight` 暂时改成 `0.0`，重新启动后重复相同起终点，路径会改走较短的拓扑窄道。终端会打印地图候选、拓扑候选各自的代价和最终选择。
+终端会打印最终统一路径的成本、长度、最小净空、风险积分、使用的宏边数量、扩展状态数和耗时。改变 `clearance_weight` 或 `risk_weight` 后重复相同起终点，可以观察距离、净空与风险之间的取舍。
 
 ## 已完成的验证
 

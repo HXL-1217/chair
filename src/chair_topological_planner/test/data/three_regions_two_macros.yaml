@@ -1,0 +1,15 @@
+regions:
+  - id: west_room
+    polygon: [[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]
+  - id: center_room
+    polygon: [[3.0, 0.0], [5.0, 0.0], [5.0, 2.0], [3.0, 2.0]]
+  - id: east_room
+    polygon: [[6.0, 0.0], [8.0, 0.0], [8.0, 2.0], [6.0, 2.0]]
+nodes:
+  - {id: west_exit, region: west_room, x: 1.8, y: 1.0}
+  - {id: center_entry, region: center_room, x: 3.2, y: 1.0}
+  - {id: center_exit, region: center_room, x: 4.8, y: 1.0}
+  - {id: east_entry, region: east_room, x: 6.2, y: 1.0}
+edges:
+  - {from: west_exit, to: center_entry, width: 0.84, risk: 0.25, reverse_required: false}
+  - {from: center_exit, to: east_entry, width: 0.84, risk: 0.50, reverse_required: false}

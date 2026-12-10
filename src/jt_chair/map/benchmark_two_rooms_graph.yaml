@@ -1,0 +1,33 @@
+regions:
+- id: west_room
+  polygon:
+  - [0.20, 0.20]
+  - [5.80, 0.20]
+  - [5.80, 7.80]
+  - [0.20, 7.80]
+- id: east_room
+  polygon:
+  - [6.20, 0.20]
+  - [11.80, 0.20]
+  - [11.80, 7.80]
+  - [6.20, 7.80]
+nodes:
+- id: narrow_west
+  region: west_room
+  x: 5.40
+  y: 2.00
+- id: narrow_east
+  region: east_room
+  x: 6.60
+  y: 2.00
+edges:
+- from: narrow_west
+  to: narrow_east
+  width: 0.84
+  risk: 0.0
+  reverse_required: false
+- from: narrow_east
+  to: narrow_west
+  width: 0.84
+  risk: 0.0
+  reverse_required: false

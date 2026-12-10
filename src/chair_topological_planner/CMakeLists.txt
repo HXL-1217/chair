@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.8)
 project(chair_topological_planner)
 
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-  add_compile_options(-Wall -Wextra -Wpedantic)
+  add_compile_options(-O2 -Wall -Wextra -Wpedantic)
 endif()
 
 find_package(ament_cmake REQUIRED)
@@ -54,6 +54,13 @@ if(BUILD_TESTING)
     DEMO_GRAPH_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/demo_routes.yaml")
   ament_target_dependencies(test_route_graph geometry_msgs yaml_cpp_vendor)
   target_link_libraries(test_route_graph yaml-cpp)
+
+  ament_add_gtest(test_unified_search test/test_unified_search.cpp src/route_graph.cpp)
+  target_include_directories(test_unified_search PRIVATE include)
+  target_compile_definitions(test_unified_search PRIVATE
+    THREE_REGION_GRAPH_FILE="${CMAKE_CURRENT_SOURCE_DIR}/test/data/three_regions_two_macros.yaml")
+  ament_target_dependencies(test_unified_search yaml_cpp_vendor)
+  target_link_libraries(test_unified_search yaml-cpp)
 
   ament_add_gtest(test_plugin_discovery test/test_plugin_discovery.cpp)
   ament_target_dependencies(test_plugin_discovery nav2_core pluginlib)

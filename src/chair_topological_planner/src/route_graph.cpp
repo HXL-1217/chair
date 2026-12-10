@@ -22,6 +22,16 @@ bool pointInPolygon(double x, double y, const std::vector<Point2D> & polygon)
   for (std::size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
     const auto & first = polygon[i];
     const auto & second = polygon[j];
+    const double edge_x = second.x - first.x;
+    const double edge_y = second.y - first.y;
+    const double point_x = x - first.x;
+    const double point_y = y - first.y;
+    const double cross = edge_x * point_y - edge_y * point_x;
+    const double dot = point_x * edge_x + point_y * edge_y;
+    const double edge_length_squared = edge_x * edge_x + edge_y * edge_y;
+    if (std::abs(cross) <= 1e-9 && dot >= -1e-9 && dot <= edge_length_squared + 1e-9) {
+      return true;
+    }
     const bool crosses = ((first.y > y) != (second.y > y)) &&
       (x < (second.x - first.x) * (y - first.y) / (second.y - first.y) + first.x);
     if (crosses) {
@@ -89,6 +99,12 @@ RouteGraph RouteGraph::load(const std::string & path)
     if (!region_ids.count(node.region)) {
       throw std::runtime_error("Every topological node must belong to a defined region");
     }
+    const auto region = std::find_if(graph.regions_.begin(), graph.regions_.end(), [&](const auto & item) {
+        return item.id == node.region;
+      });
+    if (region == graph.regions_.end() || !pointInPolygon(node.x, node.y, region->polygon)) {
+      throw std::runtime_error("Every topological node must lie inside its associated region");
+    }
     if (!node_indices.emplace(node.id, graph.nodes_.size()).second) {
       throw std::runtime_error("Topological node IDs must be unique");
     }
@@ -149,11 +165,6 @@ RouteGraph RouteGraph::load(const std::string & path)
     {
       throw std::runtime_error("Edge path endpoints must match the referenced node coordinates");
     }
-    if (std::abs(std::remainder(edge.path_xyyaw[2] - from.yaw, 2.0 * kPi)) > 0.35 ||
-      std::abs(std::remainder(edge.path_xyyaw.back() - to.yaw, 2.0 * kPi)) > 0.35)
-    {
-      throw std::runtime_error("Edge path endpoint headings must match the referenced nodes");
-    }
     graph.edges_.push_back(std::move(edge));
   }
   return graph;
@@ -179,6 +190,19 @@ std::vector<std::size_t> RouteGraph::nodesInRegion(const std::string & region) c
   }
   return result;
 }
+
+std::size_t RouteGraph::nodeIndex(const std::string & id) const
+{
+  const auto found = std::find_if(nodes_.begin(), nodes_.end(), [&](const auto & node) {
+      return node.id == id;
+    });
+  if (found == nodes_.end()) {
+    throw std::out_of_range("Topological node ID does not exist: " + id);
+  }
+  return static_cast<std::size_t>(std::distance(nodes_.begin(), found));
+}
+
+const std::vector<Region> & RouteGraph::regions() const {return regions_;}
 
 RouteResult RouteGraph::shortestRoute(
   std::size_t start_node, std::size_t goal_node, const ProfileCost & profile,

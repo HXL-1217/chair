@@ -32,45 +32,26 @@ public:
     const geometry_msgs::msg::PoseStamped & goal) override;
 
 private:
-  class LatticePlanner;
-  struct ScoredPath;
-
   void profileCallback(const std_msgs::msg::Int32MultiArray::SharedPtr message);
-  ProfileCost profileCost(int & selected_mode) const;
-  geometry_msgs::msg::PoseStamped nodePose(
-    double x, double y, double yaw) const;
-  bool pathIsClear(const std::vector<double> & path_xyyaw) const;
-  bool joinIsClear(const geometry_msgs::msg::Pose & from, const geometry_msgs::msg::Pose & to) const;
-  ScoredPath planOnMap(const geometry_msgs::msg::PoseStamped & start,
-    const geometry_msgs::msg::PoseStamped & goal, const ProfileCost & profile);
-  ScoredPath planThroughGraph(
-    const geometry_msgs::msg::PoseStamped & start,
-    const geometry_msgs::msg::PoseStamped & goal,
-    const std::string & start_region,
-    const std::string & goal_region,
-    const ProfileCost & profile);
 
   rclcpp_lifecycle::LifecycleNode::WeakPtr parent_;
   std::shared_ptr<nav2_costmap_2d::Costmap2DROS> costmap_ros_;
   nav2_costmap_2d::Costmap2D * costmap_{nullptr};
-  std::unique_ptr<LatticePlanner> smac_planner_;
+  std::unique_ptr<nav2_smac_planner::SmacPlannerLattice> lattice_configurator_;
   rclcpp::Subscription<std_msgs::msg::Int32MultiArray>::SharedPtr profile_subscription_;
   std::string name_;
   std::string global_frame_;
   std::unique_ptr<RouteGraph> graph_;
-  std::vector<double> minimum_width_;
-  std::vector<double> preferred_width_;
-  std::vector<double> narrow_weight_;
+  std::vector<double> preferred_clearance_;
+  std::vector<double> clearance_weight_;
   std::vector<double> risk_weight_;
-  std::vector<double> turn_weight_;
-  std::vector<double> reverse_penalty_;
-  std::vector<double> maximum_turn_;
-  std::vector<double> speed_level_mps_;
   std::vector<int64_t> allow_reverse_;
+  int max_iterations_{100000};
+  double max_planning_time_{2.0};
+  bool allow_reverse_expansion_{false};
   mutable std::mutex profile_mutex_;
   std::mutex planning_mutex_;
   int mode_{0};
-  int speed_level_{1};
 };
 
 }  // namespace chair_topological_planner

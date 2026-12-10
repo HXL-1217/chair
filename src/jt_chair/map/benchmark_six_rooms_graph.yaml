@@ -1,0 +1,33 @@
+regions:
+- id: south_west
+  polygon:
+  - [0.20, 0.20]
+  - [3.80, 0.20]
+  - [3.80, 3.80]
+  - [0.20, 3.80]
+- id: south_center
+  polygon:
+  - [4.20, 0.20]
+  - [7.80, 0.20]
+  - [7.80, 3.80]
+  - [4.20, 3.80]
+nodes:
+- id: passage_a
+  region: south_west
+  x: 3.40
+  y: 1.70
+- id: passage_b
+  region: south_center
+  x: 4.60
+  y: 1.70
+edges:
+- from: passage_a
+  to: passage_b
+  width: 0.84
+  risk: 0.0
+  reverse_required: false
+- from: passage_b
+  to: passage_a
+  width: 0.84
+  risk: 0.0
+  reverse_required: false
