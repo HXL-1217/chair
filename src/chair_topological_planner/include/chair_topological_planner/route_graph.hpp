@@ -35,6 +35,11 @@ struct RouteEdge
   bool straight_from_endpoints{false};
 };
 
+inline bool edgeAllowedInMode(const RouteEdge & edge, bool mode_allows_reverse)
+{
+  return !edge.reverse_required || mode_allows_reverse;
+}
+
 struct ProfileCost
 {
   double minimum_width;

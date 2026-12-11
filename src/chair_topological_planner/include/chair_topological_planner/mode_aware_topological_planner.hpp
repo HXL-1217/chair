@@ -45,14 +45,23 @@ private:
   std::vector<double> preferred_clearance_;
   std::vector<double> clearance_weight_;
   std::vector<double> risk_weight_;
+  std::vector<double> tracking_error_margin_;
+  std::vector<double> heading_change_weight_;
+  std::vector<double> reverse_cost_penalty_;
   std::vector<int64_t> allow_reverse_;
+  double localization_uncertainty_{0.005};
+  double localization_sigma_multiplier_{2.0};
   int max_iterations_{100000};
   double max_planning_time_{2.0};
   bool allow_reverse_expansion_{false};
-  bool admissible_heuristic_{true};
+  bool admissible_heuristic_{false};
+  double heuristic_weight_{1.25};
+  double portal_capture_radius_{0.35};
+  double goal_capture_radius_{0.60};
+  bool prune_open_space_turns_{true};
   mutable std::mutex profile_mutex_;
   std::mutex planning_mutex_;
-  int mode_{0};
+  int mode_{1};
 };
 
 }  // namespace chair_topological_planner

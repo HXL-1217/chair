@@ -18,19 +18,59 @@ Kuipers 的 Spatial Semantic Hierarchy 和 Choset、Burdick 的 Generalized Voro
 
 ## 代价模型
 
-对 profile `q`，实现使用统一的路径积分代价
+对驾驶模式 `q`，普通基元、宏边和连接段使用同一套轨迹评分。几何净空 `c_geom` 由带 padding 的 footprint 和障碍距离场估计。
 
 ```text
-C(P) = Σ (Δs / 1 m) × [1 + w_c φ(c) + w_r ρ]
+m_safe(q) = e_track(q) + κ × σ_loc
+c_eff = c_geom − m_safe(q)
+φ(c_eff) = clamp((c_pref − c_eff) / c_pref, 0, 1)²
 ```
 
-其中 `c` 是轮椅 footprint 到障碍物的净空，`φ(c) = clamp((c_pref - c) / c_pref, 0, 1)^2`，`ρ` 是风险带上的 `[0, 1]` 风险值。普通运动基元和拓扑宏边都把采样轨迹送入同一个积分函数。碰撞、未知区域和越界状态直接拒绝。区域多边形只用于区域归属和拓扑标注校验，不增加独立成本。
+碰撞、未知区域、越界和 `c_eff <= 0` 的采样位姿会被拒绝。规划器用固定参数 `σ_loc = 0.005 m` 和 `κ = 2.0`，平移定位不确定度为 `0.010 m`。当前参数是实验设定，跟踪误差包络须用各模式的控制器实测数据标定。
 
-拓扑边的 `width` 用于生成标注线周围的风险带，边的 `risk` 投影到风险带中。多个风险带重叠时取最大值。这样，未标注但可通行的宽通道仍由普通运动基元参与搜索，标注通道也会因净空和风险在同一目标函数中受到评价。当前配置为 `preferred_clearance = 0.30 m`，`clearance_weight = 1.0`，`risk_weight = 1.0`，三个 profile 暂用相同值。
+可控性风险在 `c_eff <= 0` 时取 1，在 `c_eff >= c_pref` 时取 0，中间采用归一化指数衰减。拓扑语义风险由边的 `risk` 按 `width` 投影到风险带，重叠取最大值。Noisy-OR 将两者合并为同一风险指标。
 
-当前状态格使用运动基元的 `0.05 m` 网格，碰撞、净空和风险仍在地图服务器提供的 `0.02 m` costmap 上评估。这样避免把地图分辨率误当作 State Lattice 基元分辨率，同时保留原始地图的几何检查。
+```text
+ρ_ctrl = (exp(−3 c_eff / c_pref) − exp(−3)) / (1 − exp(−3))
+ρ_fused = 1 − (1 − ρ_ctrl)(1 − ρ_sem)
+ΔC = Δs × [1 + w_c mean(φ) + w_r mean(ρ_fused) + I_reverse × w_rev]
+     + w_θ × |Δθ|
+```
 
-权重和风险值必须通过实验标定，不能把当前 demo 数值当成轮椅参数。风险值目前是人工输入的图元数据，还不是由定位不确定度或在线障碍观测估计的概率风险。
+两端罚项取均值。距离以米计，转角使用最短角差并以弧度计。日志的风险积分是 `∫ρ_fused ds`，其单位为米。Noisy-OR 在此定义实验评分，风险分值尚需用实测失败数据标定。区域标签用于空间归属和拓扑校验。状态格用 `0.05 m` 基元，基准实验的碰撞、净空和风险在 `0.02 m` costmap 上评估。
+
+| 模式 | 实验行为 | `preferred_clearance` m | `clearance_weight` | `risk_weight` | `tracking_error_margin` m | `heading_change_weight` m/rad | `reverse_cost_penalty` | `allow_reverse` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 安全舒适 | 较大的误差包络，优先宽道 | 0.35 | 3.0 | 4.0 | 0.06 | 0.25 | 0.50 | 0 |
+| 1 均衡通行 | 平衡距离、净空与风险 | 0.25 | 1.0 | 1.5 | 0.03 | 0.15 | 0.50 | 0 |
+| 2 窄道精控 | 较小的误差包络，允许倒车 | 0.15 | 0.5 | 0.5 | 0.01 | 0.08 | 0.30 | 1 |
+
+## P1-A 搜索增强
+
+拓扑边保留 YAML 中的连续 `[x, y, yaw]` 中心线，并按约 `costmap_resolution * 0.5` 重新采样。注册时预检核心段，缓存积分代价与两端的位姿评估。扩展宏边时只检查短入口和短出口段，再加上缓存的核心段代价。距入口不超过 `1.5 × lattice_resolution` 时，短接入沿入口航向对齐。出口优先连接前向且通过碰撞检查的格点，减少吸附到格心时出现的折返。
+
+每条宏边不再只绑定一个源格子。规划器在入口点周围扫描状态格中心，保留满足 `distance <= portal_capture_radius` 且 `dot(cell - entry, entry_direction) <= lattice_resolution` 的入口格子。第二个条件形成入口前侧的捕获漏斗，避免从通道内部反向吸附到宏边。宏边动作在搜索和路径重建中使用同一个轨迹构建器，构建器负责入口接近、朝向兼容、连续中心线、出口连接和实际出口航向。
+
+当状态距离实际目标不超过 `goal_capture_radius` 时，规划器尝试加入目标捕获动作。目标捕获和从目标格心接到实际目标的连接段都进入搜索，终点统一为实际目标位姿。重建时复用宏边和目标捕获的轨迹构建器，整条输出轨迹再经 `scoreTrajectory(..., true)` 校验和积分。
+
+在可以自由旋转的开放单元格中，`prune_open_space_turns` 默认启用。每个源航向只保留非零位移且终止航向仍落在源航向的运动基元。如果某个航向没有满足条件的直行基元，则保留该航向的全部非零位移基元。受限区域继续扩展完整运动基元集合，以保留窄道内的机动能力。Nav2 基元的 `end_angle_index` 是离散索引，旋转连通性、目标状态和基元过滤均直接使用该索引。
+
+开阔区折叠状态朝向，搜索只计实际轨迹转角。重建时按上一动作的实际结束航向与下一动作的实际起始航向做短弧插值，最终重评分会计入这些实际转角。折叠导致搜索阶段只能估计这些接续的转角代价，因此报告重建路径的完整代价。
+
+## P1-A2 代价感知启发式
+
+规划器用原点到膨胀后 footprint 各边的最小距离 `r_inscribed`，结合障碍距离变换 `d_center`，计算与航向无关的格点净空上界。`step_boundary` 是 footprint 边界采样步长，`r_cell` 是碰撞和净空评估使用的栅格余量，`r_map` 是 costmap 分辨率。
+
+```text
+margin = max(0, step_boundary/2 + sqrt(2)*r_map/2 - r_cell)
+c_upper = max(0, d_center - r_inscribed + margin)
+c_eff_upper = c_upper − m_safe(q)
+μ_min = 1 + w_c*φ(max(0,c_eff_upper)) + w_r*NoisyOR(ρ_ctrl(c_eff_upper), ρ_sem)
+```
+
+净空惩罚随净空增大而减小。用 `c_upper` 计算惩罚，给出同一格点任意可行朝向的代价密度下界。反向 8 邻域 Dijkstra 排除 `c_eff_upper <= 0` 的格点，使用 `格点步长 × 两端 μ_min 的均值` 计算测地线场 `D`。`admissible_heuristic=true` 时使用 `max(欧氏距离, D*cos(π/8) - sqrt(2)*r_map*(1+w_c+w_r))`。设为 `false` 时使用未修正的 `D` 与欧氏距离的较大值。测地线距离不可用时回退到欧氏距离。
+
+`heuristic_weight` 必须有限且至少为 `1.0`。搜索队列用 `g + heuristic_weight*h` 排序。权重大于 1 时启用闭集，同一状态最多扩展一次。权重为 1 时允许改良后重开。格点密度下界与整张连续运动图的启发式可采纳性是不同的条件。生产搜索的风险跳变、任意角度运动基元、连续宏边和开阔区航向折叠尚缺少全图证明，因此 `admissible_heuristic=true` 配合 `heuristic_weight=1.0` 用作代价对照，实验偏差按实际返回路径计算。
 
 ## 工程接口
 
@@ -38,7 +78,9 @@ C(P) = Σ (Δs / 1 m) × [1 + w_c φ(c) + w_r ρ]
 - 两套 Nav2 配置都将 `GridBased` 切换为该插件，并将 State Lattice 基元参数放入其 `Smac` 子命名空间。`graph_file` 为空时，插件仍使用同一套统一 State Lattice A*，只是没有宏边和风险带。
 - 启用人工图时，`graph_file` 指向 YAML 图文件。坐标以 `map` 全局坐标系的米为单位。`regions` 保存区域多边形，`nodes` 保存端点的 `region`、`x`、`y`，`edges` 用 `from`、`to` 引用两个端点，并记录 `width`、`risk` 和 `reverse_required`。
 - 省略 `path` 的边由端点直接连成直线。规划器从行驶方向推算入口和出口的朝向，宏边轨迹与普通运动基元都经过 footprint 检查和统一代价积分。反向通行由交换 `from` 和 `to` 的第二条边表示。旧图的显式 `[x, y, yaw]` 路径也可加载。
-- `preferred_clearance`、`clearance_weight`、`risk_weight` 和 `allow_reverse` 是长度为 3 的参数数组，对应 mode 0、1、2。`Smac.max_iterations` 和 `Smac.max_planning_time` 限制统一搜索的扩展量和时间。
+- 代价模型表中七个 profile 参数均为长度为 3 的数组。两个定位参数分别为 `localization_uncertainty` 和 `localization_sigma_multiplier`。默认 `default_mode=1`，收到有效 `/drive_profile` 的首个整数后使用该模式。普通基元和终端捕获的倒车还要求 `Smac.allow_reverse_expansion=true`。倒车宏边由 `reverse_required` 和模式许可控制。`Smac.max_iterations` 和 `Smac.max_planning_time` 限制统一搜索的扩展量和时间。
+- `portal_capture_radius` 默认是 `0.35 m`，控制宏边入口捕获漏斗半径。`goal_capture_radius` 默认是 `0.60 m`，控制终端捕获范围。`prune_open_space_turns` 默认是 `true`，控制开放区域的转向基元剪枝。
+- `admissible_heuristic` 控制测地线距离修正，`heuristic_weight` 控制启发值的队列权重。当前默认 `false` 和 `1.25`。两项在插件配置阶段读取，修改 YAML 后重新启动 Planner Server。
 - 起点和终点按区域多边形确定归属。每条有向拓扑边从其入口状态扩展到出口状态，普通运动基元和拓扑宏边在同一次 A* 中竞争。没有拓扑边的可通行区域仍能直接通过普通基元连接。搜索过程可以穿过多个区域并连续使用多条宏边。
 - profile 改变后，后续一次全局规划请求读取新值。它不主动取消当前路径，也不单独触发重规划。
 - `config/demo_routes.yaml` 是合成算法测试图，只用于证明代价模型能按 profile 改变路线选择，不得作为真实轮椅地图或实车效果证据。
@@ -93,9 +135,9 @@ ROS_DOMAIN_ID=148 ROS_LOCALHOST_ONLY=1 ros2 launch jt_chair topology_planning.la
 2. 选择 **2D Pose Estimate**，在一个区域内按下鼠标，再朝起点朝向拖动并松开。
 3. 选择 **2D Goal Pose**，在另一个区域内按同样方式设置终点和朝向。绿色线条显示全局路径，终端打印路径长度和位姿数。换终点时可直接再用 **2D Goal Pose**。
 
-在 `two_routes_1` 上可以从左侧 `r1` 的约 `(1.0, 1.96)` 拖向右方，再在右侧 `r2` 的约 `(7.0, 1.96)` 拖向右方。普通运动基元会搜索地图中的宽通道，拓扑宏边会提供标注的窄通道，二者按照统一代价竞争。交换两点可测试反向规划。预览调用 `ComputePathToPose`。修改图文件后重新启动预览即可加载新图。换用其他分辨率的地图时，用 `map:=` 和 `lattice:=` 指定配套文件。
+在 `two_routes_1` 上可以从左侧 `r1` 的约 `(1.0, 1.96)` 拖向右方，再在右侧 `r2` 的约 `(7.0, 1.96)` 拖向右方。普通运动基元会搜索地图中的宽通道，拓扑宏边会提供标注的窄通道，二者按照统一代价竞争。交换两点可测试反向规划。预览调用 `ComputePathToPose`。修改图文件后重新启动预览即可加载新图。更换地图时用 `map:=` 和 `graph:=` 指定文件，使用 `resolution:=` 设置全局 costmap 分辨率，使用 `lattice:=` 指定基元文件。
 
-终端会打印最终统一路径的成本、长度、最小净空、风险积分、使用的宏边数量、扩展状态数和耗时。改变 `clearance_weight` 或 `risk_weight` 后重复相同起终点，可以观察距离、净空与风险之间的取舍。
+终端会打印模式、成本、长度、最小几何与有效净空、融合风险积分、累计转角、宏边数量、扩展状态数和耗时。改变 `clearance_weight` 或 `risk_weight` 后重复相同起终点，可以观察距离、净空与风险之间的取舍。
 
 ## 已完成的验证
 

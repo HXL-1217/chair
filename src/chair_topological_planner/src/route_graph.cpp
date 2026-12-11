@@ -248,7 +248,7 @@ RouteResult RouteGraph::shortestRoute(
       const auto & candidate = edges_[edge_index];
       if ((!edge_available.empty() && !edge_available[edge_index]) ||
         candidate.from != nodes_[current.node].id || candidate.width < profile.minimum_width ||
-        (candidate.reverse_required && !profile.allow_reverse))
+        !edgeAllowedInMode(candidate, profile.allow_reverse))
       {
         continue;
       }

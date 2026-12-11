@@ -256,16 +256,28 @@ planner_server:
       # 区域、风险带和拓扑宏边都参与同一次 State Lattice A* 搜索。
       graph_file: ""
       profile_topic: "/drive_profile"
-      preferred_clearance: [0.30, 0.30, 0.30]
-      clearance_weight: [1.0, 1.0, 1.0]
-      risk_weight: [1.0, 1.0, 1.0]
-      allow_reverse: [0, 0, 0]
-      admissible_heuristic: true
+      # Mode 0: 安全舒适 | Mode 1: 均衡通行 | Mode 2: 窄道精控
+      default_mode: 1
+      preferred_clearance: [0.35, 0.25, 0.15]
+      clearance_weight: [3.0, 1.0, 0.5]
+      risk_weight: [4.0, 1.5, 0.5]
+      tracking_error_margin: [0.06, 0.03, 0.01]
+      heading_change_weight: [0.25, 0.15, 0.08]
+      reverse_cost_penalty: [0.5, 0.5, 0.3]
+      allow_reverse: [0, 0, 1]
+      localization_uncertainty: 0.005
+      localization_sigma_multiplier: 2.0
+      admissible_heuristic: false
+      heuristic_weight: 1.25
+      portal_capture_radius: 0.35
+      goal_capture_radius: 0.60
+      prune_open_space_turns: true
       Smac:
         lattice_filepath: "$(find-pkg-share nav2_smac_planner)/sample_primitives/5cm_resolution/0.5m_turning_radius/diff/output.json"
+        lookup_table_size: 1.0  # 统一搜索使用自己的测地线场，只保留 Smac 初始化所需查表
         tolerance: 0.5
         allow_unknown: false
-        allow_reverse_expansion: false
+        allow_reverse_expansion: true
         max_iterations: 100000
         max_on_approach_iterations: 1000
         max_planning_time: 2.0

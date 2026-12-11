@@ -59,7 +59,7 @@ if(BUILD_TESTING)
   target_include_directories(test_unified_search PRIVATE include)
   target_compile_definitions(test_unified_search PRIVATE
     THREE_REGION_GRAPH_FILE="${CMAKE_CURRENT_SOURCE_DIR}/test/data/three_regions_two_macros.yaml")
-  ament_target_dependencies(test_unified_search yaml_cpp_vendor)
+  ament_target_dependencies(test_unified_search nav2_costmap_2d yaml_cpp_vendor)
   target_link_libraries(test_unified_search yaml-cpp)
 
   ament_add_gtest(test_plugin_discovery test/test_plugin_discovery.cpp)
